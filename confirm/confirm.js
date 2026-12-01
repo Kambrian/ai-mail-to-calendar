@@ -1,7 +1,8 @@
 // confirm.js — Confirm popup logic with AI chat
 
 const params = new URLSearchParams(window.location.search);
-let eventData, calendars, sourceEmail;
+let eventData, calendars, sourceEmail, emailContext;
+const conversation = [];
 let aiSettings = null;
 let aiSettingsLoaded = false;
 
@@ -9,6 +10,7 @@ try {
   eventData = JSON.parse(params.get("data"));
   sourceEmail = JSON.parse(params.get("sourceEmail") || "null");
   calendars = JSON.parse(params.get("calendars"));
+  emailContext = JSON.parse(params.get("emailContext") || "null");
 } catch (e) {
   document.body.replaceChildren(Object.assign(document.createElement("p"), {
     textContent: "Error: invalid data passed to confirm dialog."
@@ -37,8 +39,8 @@ function populateFields(data) {
   document.getElementById("title").value = data.title || "";
   document.getElementById("location").value = data.location || "";
   document.getElementById("description").value = data.description || "";
-  if (data.start) document.getElementById("start").value = toLocalDatetimeStr(data.start);
-  if (data.end) document.getElementById("end").value = toLocalDatetimeStr(data.end);
+  document.getElementById("start").value = data.start ? toLocalDatetimeStr(data.start) : "";
+  document.getElementById("end").value = data.end ? toLocalDatetimeStr(data.end) : "";
 }
 
 populateFields(eventData);
@@ -62,6 +64,7 @@ function setType(type) {
 
 function populateCalendars(type) {
   const calSelect = document.getElementById("calendar");
+  const previousCalendar = calSelect.value;
   calSelect.replaceChildren();
   const filtered = calendars.filter(c => c.type === "both" || c.type === type);
   const list = filtered.length > 0 ? filtered : calendars;
@@ -71,6 +74,7 @@ function populateCalendars(type) {
     opt.textContent = c.name;
     calSelect.appendChild(opt);
   });
+  if (list.some(c => c.name === previousCalendar)) calSelect.value = previousCalendar;
 }
 
 setType(selectedType);
@@ -88,7 +92,7 @@ const aiToggleBtn = document.getElementById("aiToggleBtn");
 
 aiToggleBtn.addEventListener("click", () => {
   const visible = aiChat.classList.toggle("visible");
-  aiToggleBtn.textContent = visible ? "🤖 Hide AI Chat" : "🤖 Ask AI to Adjust";
+  aiToggleBtn.textContent = visible ? "🤖 Hide AI Chat" : "🤖 Chat with AI";
   if (visible) {
     // Show original AI extraction as first message if chat is empty (only system msg)
     if (aiHistory.querySelectorAll(".ai-msg:not(.system)").length === 0) {
@@ -109,7 +113,7 @@ aiInput.addEventListener("keydown", (e) => {
 
 async function sendAiMessage() {
   const msg = aiInput.value.trim();
-  if (!msg) return;
+  if (!msg || aiSendBtn.disabled) return;
   if (!aiSettingsLoaded) {
     addChatMsg("system", "AI settings are still loading. Please try again in a moment.");
     return;
@@ -124,34 +128,40 @@ async function sendAiMessage() {
   }
 
   addChatMsg("user", msg);
+  conversation.push({ role: "user", content: msg });
   aiInput.value = "";
   aiSendBtn.disabled = true;
   aiSendBtn.textContent = "...";
+  document.getElementById("createBtn").disabled = true;
 
-  // Get current form state
-  const currentData = getCurrentFormData();
+  try {
+    // Get current form state
+    const currentData = getCurrentFormData();
 
-  const systemPrompt = `You are helping the user adjust a calendar event or task.
-Current event/task data:
+    const systemPrompt = `You are a conversational assistant helping the user prepare a calendar event or task. Discuss the email and draft normally: interpret corrections in context, answer questions, explain your understanding, and ask a focused follow-up question when unsure. Do not invent details to avoid asking.
+Use the source email and full chat history. The user's explicit corrections take precedence over earlier inferred identities or relationships. The current draft contains the latest field values, but its interpretation may be wrong.
+
+Current draft:
 ${JSON.stringify(currentData, null, 2)}
 
-The user wants to make changes. Apply their request and return ONLY valid JSON with the updated data.
-Use the same JSON structure:
-{
-  "title": "string",
-  "start": "ISO 8601 datetime with timezone",
-  "end": "ISO 8601 datetime with timezone (or null)",
-  "location": "string or null",
-  "description": "string or null",
-  "type": "event" or "task"
-}
+${MailContext.prompt(emailContext)}
 
 Current time: ${new Date().toISOString()}
 Default timezone: ${aiSettings.aiTimezone || "Asia/Shanghai"}
 
-IMPORTANT: Return ONLY the JSON, no explanation.`;
+Return a JSON object with two separate parts so the app can display your reply and safely apply edits:
+{
+  "eventLanguage": "The language to use for event fields, determined from the source email unless the user explicitly requested another language",
+  "message": "Your natural conversational reply to the user, including any question or explanation",
+  "changes": null
+}
+Use changes: null when answering, discussing, or asking for clarification without edits. When the user's intent is clear and warrants edits, changes is a partial object containing only the fields to change: title, start, end, location, description, type. You can reply and edit in the same turn.
+Preserve unrelated fields. Follow the event/task language rules above when writing or correcting text fields. Dates must be ISO 8601 with timezone. Type must be event or task. Use null to clear end, location, or description. Never clear title or start. Do not claim edits unless you provide them in changes.
+Return only the JSON envelope; all user-facing conversation belongs in message.
 
-  try {
+${MailContext.languageRules}
+Source email language identified during extraction: ${eventData.eventLanguage || "not recorded; determine it from the source email text above"}.`;
+
     const provider = aiSettings.aiProvider || "openai";
     const baseUrl = (aiSettings.aiBaseUrl || "").replace(/\/+$/, "");
     let endpoint, reqHeaders, reqBody;
@@ -159,15 +169,15 @@ IMPORTANT: Return ONLY the JSON, no explanation.`;
     if (provider === "anthropic") {
       endpoint = `${baseUrl}/v1/messages`;
       reqHeaders = { "Content-Type": "application/json", "x-api-key": aiSettings.aiApiKey, "anthropic-version": "2023-06-01" };
-      reqBody = JSON.stringify({ model: aiSettings.aiModel, max_tokens: 2000, system: systemPrompt, messages: [{ role: "user", content: msg }] });
+      reqBody = JSON.stringify({ model: aiSettings.aiModel, max_tokens: 2000, system: systemPrompt, messages: conversation });
     } else if (provider === "google") {
       endpoint = `${baseUrl}/v1beta/models/${aiSettings.aiModel}:generateContent`;
       reqHeaders = { "Content-Type": "application/json", "x-goog-api-key": aiSettings.aiApiKey };
-      reqBody = JSON.stringify({ system_instruction: { parts: [{ text: systemPrompt }] }, contents: [{ parts: [{ text: msg }] }], generationConfig: { maxOutputTokens: 2000, temperature: 0.1 } });
+      reqBody = JSON.stringify({ system_instruction: { parts: [{ text: systemPrompt }] }, contents: conversation.map(turn => ({ role: turn.role === "assistant" ? "model" : "user", parts: [{ text: turn.content }] })), generationConfig: { maxOutputTokens: 2000, temperature: 0.1 } });
     } else {
       endpoint = `${baseUrl}/chat/completions`;
       reqHeaders = { "Content-Type": "application/json", "Authorization": `Bearer ${aiSettings.aiApiKey}` };
-      reqBody = JSON.stringify({ model: aiSettings.aiModel, messages: [{ role: "system", content: systemPrompt }, { role: "user", content: msg }], max_tokens: 2000, temperature: 0.1 });
+      reqBody = JSON.stringify({ model: aiSettings.aiModel, messages: [{ role: "system", content: systemPrompt }, ...conversation], max_tokens: 2000, temperature: 0.1 });
     }
 
     if (!await ensureHostPermission(endpoint)) {
@@ -185,8 +195,8 @@ IMPORTANT: Return ONLY the JSON, no explanation.`;
 
     const data = await resp.json();
     let content = "";
-    if (provider === "anthropic") content = data.content?.[0]?.text || "";
-    else if (provider === "google") content = data.candidates?.[0]?.content?.parts?.[0]?.text || "";
+    if (provider === "anthropic") content = (data.content || []).filter(block => block.type === "text").map(block => block.text).join("\n");
+    else if (provider === "google") content = (data.candidates?.[0]?.content?.parts || []).filter(part => !part.thought).map(part => part.text || "").join("\n");
     else content = data.choices?.[0]?.message?.content || "";
 
     // Strip think blocks and code fences
@@ -194,24 +204,44 @@ IMPORTANT: Return ONLY the JSON, no explanation.`;
     content = content.replace(/<think>[\s\S]*/gi, "").trim();
 
     const parsed = extractJSON(content);
-    if (parsed) {
-      // Apply changes to form
-      if (parsed.title) document.getElementById("title").value = parsed.title;
-      if (parsed.start) document.getElementById("start").value = toLocalDatetimeStr(parsed.start);
-      if (parsed.end) document.getElementById("end").value = toLocalDatetimeStr(parsed.end);
-      if (parsed.location !== undefined) document.getElementById("location").value = parsed.location || "";
-      if (parsed.description !== undefined) document.getElementById("description").value = parsed.description || "";
-      if (parsed.type && parsed.type !== selectedType) setType(parsed.type);
-
-      addChatMsg("assistant", "✅ Updated the fields. Review and click Create when ready.");
-    } else {
-      addChatMsg("assistant", content.substring(0, 300));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)
+        || typeof parsed.message !== "string" || !parsed.message.trim()
+        || !Object.hasOwn(parsed, "changes")) {
+      throw new Error("AI returned an invalid reply. No fields were changed.");
     }
+    const reply = parsed.message.trim();
+    if (parsed.changes === null) {
+      addChatMsg("assistant", reply);
+      conversation.push({ role: "assistant", content: JSON.stringify(parsed) });
+      return;
+    }
+    if (typeof parsed.changes !== "object" || Array.isArray(parsed.changes)) {
+      throw new Error("AI returned invalid changes. No fields were changed.");
+    }
+    if (Object.keys(parsed.changes).length === 0) {
+      addChatMsg("assistant", reply);
+      conversation.push({ role: "assistant", content: JSON.stringify({ message: reply, changes: null }) });
+      return;
+    }
+    const adjusted = validateAdjustment(parsed.changes, currentData);
+    if (JSON.stringify(getCurrentFormData()) !== JSON.stringify(currentData)) {
+      throw new Error("The draft changed while AI was responding. Send your request again to adjust the current draft.");
+    }
+    populateFields(adjusted);
+    if (adjusted.type !== selectedType) setType(adjusted.type);
+    const applied = getCurrentFormData();
+    const changes = Object.keys(currentData).filter(key => currentData[key] !== applied[key]);
+    const status = changes.length
+      ? `Changed: ${changes.join(", ")}. Review the draft and click Create when ready.`
+      : "No fields changed.";
+    addChatMsg("assistant", `${reply}\n\n${status}`);
+    conversation.push({ role: "assistant", content: JSON.stringify({ message: reply, changes: parsed.changes, actualDraft: applied }) });
   } catch (e) {
     addChatMsg("system", `Error: ${e.message}`);
   } finally {
     aiSendBtn.disabled = false;
     aiSendBtn.textContent = "Send";
+    document.getElementById("createBtn").disabled = false;
   }
 }
 
@@ -245,6 +275,40 @@ function getCurrentFormData() {
     location: document.getElementById("location").value.trim() || null,
     description: document.getElementById("description").value.trim() || null
   };
+}
+
+// Validate the entire response before changing any controls.
+function validateAdjustment(parsed, current) {
+  const keys = ["title", "start", "end", "location", "description", "type"];
+  if (!keys.some(key => Object.hasOwn(parsed, key))) {
+    throw new Error("AI returned no supported event fields. No fields were changed.");
+  }
+  const next = { ...current };
+  for (const key of keys) {
+    if (!Object.hasOwn(parsed, key)) continue;
+    const value = parsed[key];
+    if (key === "type") {
+      if (!["event", "task"].includes(value)) throw new Error("AI returned an invalid type. No fields were changed.");
+      next[key] = value;
+    } else if (key === "start" || key === "end") {
+      if (value === null && key === "end") {
+        next[key] = null;
+      } else {
+        if (typeof value !== "string" || !/T.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(value) || !Number.isFinite(new Date(value).getTime())) {
+          throw new Error(`AI returned an invalid ${key} time. No fields were changed.`);
+        }
+        next[key] = new Date(value).toISOString();
+      }
+    } else {
+      if (value !== null && typeof value !== "string") throw new Error(`AI returned an invalid ${key}. No fields were changed.`);
+      if (key === "title" && !value?.trim()) throw new Error("AI returned an empty title. No fields were changed.");
+      next[key] = value?.trim() || null;
+    }
+  }
+  if (next.type === "event" && next.start && next.end && new Date(next.end) < new Date(next.start)) {
+    throw new Error("AI returned an end before the start. No fields were changed.");
+  }
+  return next;
 }
 
 function extractJSON(text) {
@@ -292,6 +356,7 @@ document.getElementById("cancelBtn").addEventListener("click", () => window.clos
 function toLocalDatetimeStr(isoStr) {
   try {
     const d = new Date(isoStr);
+    if (!Number.isFinite(d.getTime())) return "";
     const pad = n => String(n).padStart(2, "0");
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
   } catch { return ""; }

@@ -84,7 +84,7 @@
   <!-- AI Chat Section -->
   <div class="ai-chat" id="aiChat">
     <div class="ai-chat-history" id="aiChatHistory">
-      <div class="ai-msg system">Tell the AI how to adjust the event/task. E.g. "start should be now, deadline is April 20"</div>
+      <div class="ai-msg system">Ask a question or describe a correction. The AI can discuss the draft, ask follow-up questions, and update its fields.</div>
     </div>
     <div class="ai-input-row">
       <input type="text" id="aiInput" placeholder="e.g. Change start to now, end to April 20...">
@@ -94,11 +94,12 @@
 
   <div class="actions">
     <button class="btn-cancel" id="cancelBtn">Cancel</button>
-    <button class="btn-ai" id="aiToggleBtn">🤖 Ask AI to Adjust</button>
+    <button class="btn-ai" id="aiToggleBtn">🤖 Chat with AI</button>
     <button class="btn-create" id="createBtn">Create</button>
   </div>
   <div id="error"></div>
 
+  <script src="../shared/mail-context.js"></script>
   <script src="confirm.js"></script>
 </body>
 </html>

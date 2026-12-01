@@ -57,22 +57,31 @@ browser.menus.create({
   contexts: ["page", "selection"]
 });
 
-const selectedMessagesByTab = new Map();
-
-browser.mailTabs.onSelectedMessagesChanged.addListener((tab, selectedMessages) => {
-  selectedMessagesByTab.set(tab.id, selectedMessages);
-});
+async function resolveSourceMessage(info, tab) {
+  // A reading pane or standalone message tab does not populate the mail-list
+  // selection event. Resolve its displayed message at the time of the click.
+  if (info.menuItemId === "email-to-event-content") {
+    const displayed = await browser.messageDisplay.getDisplayedMessages(tab?.id);
+    const messages = Array.isArray(displayed) ? displayed : displayed?.messages;
+    return messages?.length === 1 ? messages[0] : null;
+  }
+  // Context-clicking an unselected row must use that row, not the selection.
+  if (info.selectedMessages?.messages?.length) return info.selectedMessages.messages[0];
+  const selected = await browser.mailTabs.getSelectedMessages(tab?.id);
+  return selected?.messages?.[0] || null;
+}
 
 browser.menus.onClicked.addListener(async (info, tab) => {
   if (!["email-to-event-list", "email-to-event-content"].includes(info.menuItemId)) return;
 
   try {
-    const selectedMessages = info.selectedMessages || selectedMessagesByTab.get(tab?.id);
-    if (!selectedMessages || selectedMessages.messages.length === 0) {
-      notify("No email selected", "Please select an email first.");
+    const msg = await resolveSourceMessage(info, tab);
+    if (!msg) {
+      notify("No email selected", info.menuItemId === "email-to-event-content"
+        ? "Display a single email in the reading pane or a message tab first."
+        : "Please select an email first.");
       return;
     }
-    const msg = selectedMessages.messages[0];
     const selectedText = info.menuItemId === "email-to-event-content" ? (info.selectionText || null) : null;
 
     const subject = msg.subject || "(no subject)";
@@ -85,7 +94,7 @@ browser.menus.onClicked.addListener(async (info, tab) => {
     const fullBody = extractBody(full);
     const from = msg.author || "";
     const date = msg.date ? new Date(msg.date).toISOString() : "";
-    const bodyForAI = selectedText || fullBody;
+    const emailContext = await MailContext.build(browser, msg, full, fullBody, selectedText);
 
     const messageIdRaw = full?.headers?.["message-id"]?.[0] || "";
     const messageId = messageIdRaw ? String(messageIdRaw).trim() : "";
@@ -129,7 +138,7 @@ browser.menus.onClicked.addListener(async (info, tab) => {
 
     let parsed;
     try {
-      parsed = await callAI(settings, subject, from, date, bodyForAI, !!selectedText);
+      parsed = await callAI(settings, emailContext);
     } catch (e) {
       await updateProgress(
         `❌ AI Error\n\n${e.message}`,
@@ -150,6 +159,7 @@ browser.menus.onClicked.addListener(async (info, tab) => {
     const params = new URLSearchParams({
       data: JSON.stringify(parsed),
       sourceEmail: JSON.stringify(sourceEmail),
+      emailContext: JSON.stringify(emailContext),
       calendars: JSON.stringify(settings.calendars.map(c => ({ name: c.name, type: c.type || "both" })))
     });
 
@@ -219,7 +229,7 @@ async function handleCreateEvent(message) {
 }
 
 // ── AI Call (multi-provider) ──────────────────────────
-async function callAI(settings, subject, from, date, body, isSelectedText) {
+async function callAI(settings, emailContext) {
   if (!settings.remoteServicesEnabled) {
     throw new Error("External services are disabled. Open Preferences to enable them after reviewing the data-sharing notice.");
   }
@@ -234,6 +244,7 @@ async function callAI(settings, subject, from, date, body, isSelectedText) {
 
   const systemPrompt = `You are an assistant that extracts calendar event or task information from emails.
 Given an email, extract structured data and return ONLY valid JSON (no markdown, no explanation).
+${MailContext.perspectiveRules}
 
 Rules:
 - If the email mentions a deadline or due date, create a "task" with:
@@ -250,16 +261,18 @@ Rules:
 
 Return this exact JSON structure:
 {
+  "eventLanguage": "Language of the relevant source email passage",
   "title": "string",
   "start": "ISO 8601 datetime",
   "end": "ISO 8601 datetime (deadline/due for tasks, end time for events)",
   "location": "string or null",
   "description": "brief summary string",
   "type": "event" or "task"
-}`;
+}
 
-  const textLabel = isSelectedText ? "Selected text from email" : "Email body";
-  const userPrompt = `Email subject: ${subject}\nFrom: ${from}\nDate sent: ${date}\n\n${textLabel}:\n${body.substring(0, 3000)}`;
+${MailContext.languageRules}`;
+
+  const userPrompt = JSON.stringify(emailContext, null, 2);
 
   let endpoint, reqHeaders, reqBody;
 
@@ -290,8 +303,8 @@ Return this exact JSON structure:
 
   const data = await resp.json();
   let content = "";
-  if (provider === "anthropic") content = data.content?.[0]?.text || "";
-  else if (provider === "google") content = data.candidates?.[0]?.content?.parts?.[0]?.text || "";
+  if (provider === "anthropic") content = (data.content || []).filter(block => block.type === "text").map(block => block.text).join("\n");
+  else if (provider === "google") content = (data.candidates?.[0]?.content?.parts || []).filter(part => !part.thought).map(part => part.text || "").join("\n");
   else content = data.choices?.[0]?.message?.content || "";
 
   const parsed = extractJSON(content);

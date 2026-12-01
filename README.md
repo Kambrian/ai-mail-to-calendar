@@ -12,10 +12,13 @@ Create calendar events or tasks from emails using AI-powered parsing. Right-clic
 - 📧 **Right-click any email** → "Create Event/Task from Email"
 - ✨ **AI-powered extraction** — automatically parses title, dates, location, description
 - 📅 **Event or Task** — toggle between VEVENT and VTODO
-- 🤖 **Ask AI to Adjust** — chat with AI in the confirm dialog to refine the extracted data
+- 🤖 **Chat with AI** — follow-up chat retains email context and conversation, validates corrections, and reports which draft fields changed
+- 🌐 **Email language by default** — event text follows the source email; chatting in another language does not translate it. Explicit translation requests are supported.
+- 👤 **Email perspective** — uses sender, recipients, and the running Thunderbird profile's identities to distinguish the current user's role; no user identities are hard-coded
 - 📋 **Unified CalDAV accounts** — configure once, auto-routes events and tasks to the right collection
 - 🔍 **Auto-Discover** — automatically finds calendar and task collections on your CalDAV server (with safer filtering to avoid mail folders like Inbox/Trash)
-- 📝 **Selected text support** — select text in an email body and only send that to AI
+- 📝 **Selected text support** — select text in an email body and send only that excerpt with the message headers and identity context
+- 📖 **Reading-pane support** — resolves the displayed email directly, including standalone message tabs; no cached list selection is required
 - 🔗 **Source email link** — created events/tasks include a source email link via iCal `URL` field (`mid:`)
 - 🔄 **Progress window** — persistent status display during AI parsing and CalDAV writing
 - 🔒 **Explicit external-services opt-in** — AI and CalDAV network requests stay blocked until enabled in Preferences
@@ -126,17 +129,22 @@ Click **🔗 Test Connection** to verify each account. The test checks:
 4. If text was selected, only that text is sent to AI
 5. Same confirm flow as above
 
-### Using "Ask AI to Adjust"
+### Using "Chat with AI"
 If AI didn't parse correctly:
-1. Click **🤖 Ask AI to Adjust** in the confirm dialog
+1. Click **🤖 Chat with AI** in the confirm dialog
 2. The chat panel opens showing the original AI extraction
 3. Type your correction, e.g.:
    - "Start should be now, deadline is April 20"
    - "Change title to Team Meeting"
    - "This is an event, not a task"
    - "Add location: Room 301"
-4. AI updates the form fields automatically
+4. AI replies in chat. It can answer questions, discuss the email, or ask for clarification. When it edits the draft, it also lists the fields that actually changed.
 5. Review and click **Create**
+
+Chat adjusts the open draft. It does not edit an event that has already been saved.
+The add-on uses the `accountsRead` permission to identify the current user from
+Thunderbird account identities, including aliases. Unknown relationships remain
+explicitly unknown.
 
 ---
 
@@ -145,10 +153,14 @@ If AI didn't parse correctly:
 No AI or CalDAV network request is made until **External services and data
 sharing** is explicitly enabled and saved in Preferences.
 
-When enabled, AI parsing sends the selected email subject, sender, sent date,
-and either selected body text or up to the first 3,000 characters of extracted
-body text to the configured AI endpoint. AI adjustment requests send the current
-event/task draft and the user's adjustment text.
+When enabled, AI parsing sends the selected email subject, sender, To/Cc/Bcc
+recipients available on the message, sent date, and either selected body text or
+up to the first 3,000 characters of extracted body text to the configured AI
+endpoint. It also includes names and addresses from identities on the message
+account and matching identities from other accounts to establish the current
+user's role. Unrelated account identities are excluded. AI adjustment requests
+send the same email context, the current event/task draft, and the conversation
+in the open dialog. Chat is held in memory for that dialog, not saved as a log.
 
 CalDAV testing, discovery, and creation send requests to the configured CalDAV
 server. Calendar creation sends the approved event/task fields and CalDAV
@@ -179,6 +191,9 @@ cd ai-mail-to-calendar
 # Build a clean XPI from an explicit source allowlist
 python3 scripts/build_xpi.py
 # Output: dist/ai-mail-to-calendar-<version>.xpi
+
+# Run regression checks (Node.js 18+)
+node tests/regression.cjs
 ```
 
 The build script deliberately includes only runtime files, so it cannot package

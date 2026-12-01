@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OUTPUT_DIR = ROOT / "dist"
 INCLUDE = (
     "manifest.json",
+    "shared/mail-context.js",
     "background/background.js",
     "confirm/confirm.html",
     "confirm/confirm.js",
