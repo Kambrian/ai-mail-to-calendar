@@ -235,6 +235,7 @@ async function callAI(settings, emailContext) {
   }
   const provider = settings.aiProvider || "openai";
   const baseUrl = (settings.aiBaseUrl || "").replace(/\/+$/, "");
+  validateSecureUrl(baseUrl, "AI base URL");
   const model = settings.aiModel;
   const apiKey = settings.aiApiKey;
 
@@ -346,6 +347,12 @@ function extractBody(fullMessage) {
 // ── CalDAV Writer (XMLHttpRequest to bypass CORS) ───────
 function xhrRequest(method, url, headers, body) {
   return new Promise((resolve, reject) => {
+    try {
+      validateSecureUrl(url, "CalDAV URL");
+    } catch (error) {
+      reject(error);
+      return;
+    }
     const xhr = new XMLHttpRequest();
     xhr.open(method, url, true);
     for (const [k, v] of Object.entries(headers)) {

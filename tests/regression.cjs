@@ -10,9 +10,22 @@ const plain = value => JSON.parse(JSON.stringify(value));
 
 function contextApi() {
   const ctx = vm.createContext({});
+  vm.runInContext(source('shared/url-security.js'), ctx);
   vm.runInContext(source('shared/mail-context.js'), ctx);
   return vm.runInContext('MailContext', ctx);
 }
+
+test('network endpoints require HTTPS except for loopback services', () => {
+  const ctx = vm.createContext({ URL });
+  vm.runInContext(source('shared/url-security.js'), ctx);
+  const validate = vm.runInContext('validateSecureUrl', ctx);
+  for (const url of ['https://ai.example.org/v1', 'http://localhost:11434/v1', 'http://127.0.0.1:8080', 'http://[::1]:8080']) {
+    assert.doesNotThrow(() => validate(url));
+  }
+  for (const url of ['http://ai.example.org', 'ftp://ai.example.org', 'ws://ai.example.org', 'not a URL']) {
+    assert.throws(() => validate(url), /must use HTTPS|must be a valid HTTPS URL/);
+  }
+});
 
 const accounts = [{ id: 'work', identities: [
   { name: 'Alex', email: 'alex@example.org' },
@@ -60,6 +73,7 @@ test('initial extraction sends perspective rules and full context for every prov
           : { choices: [{ message: { content: text } }] } };
     } });
     vm.runInContext(source('shared/mail-context.js'), ctx);
+    vm.runInContext(source('shared/url-security.js'), ctx);
     vm.runInContext(source('background/background.js'), ctx);
     ctx.settings = { aiProvider: provider, aiBaseUrl: 'https://ai.example.org', aiModel: 'test', remoteServicesEnabled: true };
     ctx.email = { from: 'sam@example.net', to: ['alias@example.org'], currentUserRoles: ['to recipient'], text: 'Please send me your slides.' };
@@ -143,6 +157,7 @@ async function dialog(provider = 'openai') {
     }
   });
   vm.runInContext(source('shared/mail-context.js'), ctx);
+  vm.runInContext(source('shared/url-security.js'), ctx);
   vm.runInContext(source('confirm/confirm.js'), ctx);
   await new Promise(resolve => setImmediate(resolve));
   return { el, requests, runtimeMessages,

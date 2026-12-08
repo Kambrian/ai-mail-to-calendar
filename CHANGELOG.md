@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.7 — 2026-12-08
+
+- Require HTTPS for user-configured AI and CalDAV endpoints, while allowing HTTP only for loopback services such as local Ollama.
+- Reject insecure endpoints when settings are saved and immediately before sending API keys, email data, or CalDAV credentials.
+
 ## 1.1.6 — 2026-12-01
 
 - Make the confirmation dialog a conversation: answer questions, ask for clarification, and apply optional field edits while retaining the email context and chat history.

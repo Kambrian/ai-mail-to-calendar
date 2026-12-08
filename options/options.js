@@ -181,6 +181,13 @@ async function saveSettings() {
     showStatus("Please fill in all AI configuration fields.", "error");
     return;
   }
+  try {
+    validateSecureUrl(settings.aiBaseUrl, "AI base URL");
+    for (const account of accounts) validateSecureUrl(account.baseUrl, "CalDAV URL");
+  } catch (e) {
+    showStatus(e.message, "error");
+    return;
+  }
   if (accounts.length === 0) {
     showStatus("Please add at least one CalDAV account.", "error");
     return;
@@ -241,6 +248,12 @@ async function testAiConnection() {
 
   if (!baseUrl || !apiKey || !model) {
     showStatus("⚠️ Fill in Base URL, API Key, and Model ID first.", "error");
+    return;
+  }
+  try {
+    validateSecureUrl(baseUrl, "AI base URL");
+  } catch (e) {
+    showStatus(e.message, "error");
     return;
   }
   if (!await requestHostPermissions([baseUrl])) {
@@ -337,6 +350,12 @@ async function testAccountConnection(row) {
     showAcctStatus(row, "⚠️ Fill in URL, username, and password first.", "error");
     return;
   }
+  try {
+    validateSecureUrl(baseUrl, "CalDAV URL");
+  } catch (e) {
+    showAcctStatus(row, e.message, "error");
+    return;
+  }
   if (!await requestHostPermissions([baseUrl])) {
     showAcctStatus(row, "Host permission is required to contact this CalDAV server.", "error");
     return;
@@ -382,6 +401,12 @@ async function autoDiscover(row) {
 
   if (!baseUrl || !username || !password) {
     showAcctStatus(row, "⚠️ Fill in URL, username, and password first.", "error");
+    return;
+  }
+  try {
+    validateSecureUrl(baseUrl, "CalDAV URL");
+  } catch (e) {
+    showAcctStatus(row, e.message, "error");
     return;
   }
   if (!await requestHostPermissions([baseUrl])) {
@@ -479,6 +504,12 @@ async function autoDiscover(row) {
 // ── CalDAV PROPFIND helper ──────────────────────────────
 function propfind(url, username, password, depth = "0") {
   return new Promise((resolve, reject) => {
+    try {
+      validateSecureUrl(url, "CalDAV URL");
+    } catch (error) {
+      reject(error);
+      return;
+    }
     const xhr = new XMLHttpRequest();
     xhr.open("PROPFIND", url, true);
     xhr.setRequestHeader("Authorization", "Basic " + btoa(`${username}:${password}`));

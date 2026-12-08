@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AI Mail to Calendar",
-  "version": "1.1.6",
+  "version": "1.1.7",
   "description": "Create calendar events or tasks from emails using AI parsing",
   "icons": {
     "48": "icons/icon48.png",
@@ -19,6 +19,7 @@
   ],
   "background": {
     "scripts": [
+      "shared/url-security.js",
       "shared/mail-context.js",
       "background/background.js"
     ]

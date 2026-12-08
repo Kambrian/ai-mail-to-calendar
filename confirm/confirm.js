@@ -164,6 +164,7 @@ Source email language identified during extraction: ${eventData.eventLanguage ||
 
     const provider = aiSettings.aiProvider || "openai";
     const baseUrl = (aiSettings.aiBaseUrl || "").replace(/\/+$/, "");
+    validateSecureUrl(baseUrl, "AI base URL");
     let endpoint, reqHeaders, reqBody;
 
     if (provider === "anthropic") {
